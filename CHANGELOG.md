@@ -1,3 +1,8 @@
+## 1.0.7
+
+* Updated version constraints
+- Removed .idea from repository and add to gitignore
+
 ## 1.0.6
 
 * Optimized parsing for better readability.

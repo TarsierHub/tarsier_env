@@ -61,7 +61,7 @@ Add the following to your `pubspec.yaml` file:
 
 ```yaml
 dependencies:
-  tarsier_env: ^1.0.6
+  tarsier_env: ^1.0.7
 ```
 Then run this command:
 
