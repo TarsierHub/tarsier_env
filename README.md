@@ -1,34 +1,22 @@
-<!-- 
-This README describes the package. If you publish this package to pub.dev,
-this README's contents appear on the landing page for your package.
-
-For information about how to write a good package README, see the guide for
-[writing package pages](https://dart.dev/guides/libraries/writing-package-pages). 
-
-For general information about developing packages, see the Dart guide for
-[creating packages](https://dart.dev/guides/libraries/create-library-packages)
-and the Flutter guide for
-[developing packages and plugins](https://flutter.dev/developing-packages). 
--->
 <p align="center">
   <a href="https://pub.dev/packages/tarsier_env">
-    <img height="260" src="https://raw.githubusercontent.com/marianz-bonfire/tarsier_env/master/assets/logo.png">
+    <img height="160" src="https://raw.githubusercontent.com/marianz-bonfire/tarsier_env/master/assets/logo.png" alt="Tarsier ENV logo">
   </a>
   <h1 align="center">Tarsier ENV</h1>
 </p>
 
 <p align="center">
   <a href="https://pub.dev/packages/tarsier_env">
-    <img src="https://img.shields.io/pub/v/tarsier_env?label=pub.dev&labelColor=333940&logo=dart">
+    <img src="https://img.shields.io/pub/v/tarsier_env?label=pub.dev&labelColor=333940&logo=dart" alt="pub version">
   </a>
   <a href="https://pub.dev/packages/tarsier_env/score">
-    <img src="https://img.shields.io/pub/points/tarsier_env?color=2E8B57&label=pub%20points">
+    <img src="https://img.shields.io/pub/points/tarsier_env?color=2E8B57&label=pub%20points" alt="pub points">
   </a>
   <a href="https://github.com/marianz-bonfire/tarsier_env/actions/workflows/dart.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/marianz-bonfire/tarsier_env/dart.yml?branch=main&label=tests&labelColor=333940&logo=github">
+    <img src="https://img.shields.io/github/actions/workflow/status/marianz-bonfire/tarsier_env/dart.yml?branch=master&label=tests&labelColor=333940&logo=github" alt="tests">
   </a>
   <a href="https://tarsier-marianz.blogspot.com">
-    <img src="https://img.shields.io/static/v1?label=website&message=tarsier-marianz&labelColor=135d34&logo=blogger&logoColor=white&color=fd3a13">
+    <img src="https://img.shields.io/static/v1?label=website&message=tarsier-marianz&labelColor=135d34&logo=blogger&logoColor=white&color=fd3a13" alt="website">
   </a>
 </p>
 
@@ -47,11 +35,15 @@ This package is a little bit similar to `flutter_dotenv`, but with enhanced func
 
 ## ✨ Features
 
-- Creates `.env` file if not existed with pre-defined keys and values.
+- Creates a `.env` file with pre-defined keys and values if it doesn't exist.
 - Loads `.env` files and parses them into a `Map<String, String>`.
-- Generates a `env.dart` file with static getters for each environment variable.
+- Generates an `env.dart` file with static getters for each environment variable.
 - Automatically inserts the import statement and `Env.init()` initialization in `main.dart`.
-- Supports custom paths for the `env.dart` file.
+- Automatically declares the `.env` file as a Flutter asset and adds it to `.gitignore`.
+- Supports custom paths for the `env.dart` file and multiple env files (`--env=.env.production`).
+- Typed access with fallback values: `String`, `int`, `double`, `num`, `bool`, `List<String>`.
+- Variable references (`${VAR}`), fallbacks (`${VAR:-default}`), quotes, escapes and multiline values.
+- Works on every platform: Android, iOS, Web (including WebAssembly), Windows, macOS and Linux.
 
 ## 🚀 Installation
 
@@ -61,7 +53,7 @@ Add the following to your `pubspec.yaml` file:
 
 ```yaml
 dependencies:
-  tarsier_env: ^1.0.7
+  tarsier_env: ^1.1.0
 ```
 Then run this command:
 
@@ -71,23 +63,31 @@ flutter pub get
 
 ### 🖥️ Commands
 
-The `dart run tarsier_env <parameters> <options>` syntax maps directly with required parameters (`generate`, `new`). Options is when you use command `generate` for custom path.
+```sh
+dart run tarsier_env new                                  # Create .env
+dart run tarsier_env generate                             # Generate lib/env.dart
+dart run tarsier_env generate custom_path_for_env/subpath # Generate lib/custom_path_for_env/subpath/env.dart
+dart run tarsier_env generate --env=.env.production       # Use another env file
+dart run tarsier_env --help                               # Show usage
+```
 
-```
-dart run tarsier_env new
-dart run tarsier_env generate
-dart run tarsier_env generate custom_path_for_env/subpath
-```
+| Option             | Description                                   |
+|--------------------|-----------------------------------------------|
+| `-e, --env=<file>` | The env file to use (default: `.env`).        |
+| `-h, --help`       | Show the usage information.                   |
 
 ### 📒 Usage Example
 
-#### 1. Generates a default `.env` file with basic content, including a placeholder for your app name. Automatically checks if `.env` is listed in `.gitignore` and adds it if not already present.
+#### 1. Create a `.env` file
+
 ```sh
 dart run tarsier_env new
 ```
-This will generate a `.env` file in the root directory with the following pre-defined content:
+
+Generates a default `.env` file with basic content, including your project name as `APP_NAME`. It also adds `.env` to `.gitignore` and declares it as an asset in `pubspec.yaml`:
+
 ```sh
-# AUTO-GENERATED FILE. 
+# AUTO-GENERATED FILE.
 # YOU CAN EDIT/ADD MORE KEYS AND ITS VALUE.
 # Generated by tarsier_env script.
 
@@ -95,118 +95,128 @@ APP_NAME="Tarsier"
 APP_ENV=local
 APP_KEY=null
 APP_DEBUG=true
-APP_URL=http://localhost
+APP_SCHEME=http
+APP_DOMAIN=localhost
+APP_URL="${APP_SCHEME}://${APP_DOMAIN}"
 
 ...
 ```
-Above defined .ENV file is derived from [Laravel's `.env.example`](https://github.com/laravel/laravel/blob/master/.env.example) file.
+The `.env` file above is derived from [Laravel's `.env.example`](https://github.com/laravel/laravel/blob/master/.env.example) file.
 
 The project directory structure will look like this.
 ```sh
 your_project_name/
 ├── lib/
-│   └── name.dart
+│   └── main.dart
 ├── test/
-├── .env  #This is the created file upon running the command
+├── .env  # This is the created file upon running the command
 ├── pubspec.yaml
 ├── ...
 ```
 
 
-#### 2. Generates a `env.dart` file containing static getters for environment variables from your `.env` file. Automatically imports `env.dart`. Inserts `await Env.init();` in the `main()` function of `main.dart`.
+#### 2. Generate the `env.dart` file
+
 ```sh
 dart run tarsier_env generate common/environment
 ```
+
+Generates an `env.dart` file containing static getters for the environment variables of your `.env` file, imports it in `main.dart` and inserts `await Env.init();` in the `main()` function.
+
   - If no path is provided, the generated file will be placed in `lib/env.dart`.
   - If a relative path under the `lib` directory is provided, the file will be placed in the corresponding subfolder.
-  - Every time there are changes in `.env` file, it is required to run above command to re-generate the `env.dart` file.
+  - Every time you add or remove keys in the `.env` file, run the command again to re-generate the `env.dart` file. Changing only values doesn't require re-generation.
 
-
-This will create `lib/common/environment/env.dart` with the environment. After running above code, you can access the environment variables in your Flutter app.
-The `env.dart` file generated by the package would look like this:
+This will create `lib/common/environment/env.dart`, which looks like this:
 ```dart
 class Env {
-  static Map<String, String> _variables = {};
-
-  static init() async {
-    final content = await rootBundle.loadString('.env');
-    _variables =  parseEnv(content);
-  }
-
-  static T get<T>(String key, [T? defaultValue]) {
-    final value = _variables[key];
-    if (value == null) return resolvedDefaultValue<T>(defaultValue);
-    return convertType<T>(value) ?? resolvedDefaultValue<T>(defaultValue);
-  }
-  
+  static Future<void> init({String fileName = '.env'}) async { ... }
+  static void load(String content) { ... } // Load raw content, e.g. in tests
+  static bool get isInitialized => ...;
+  static bool has(String key) => ...;
+  static T get<T>(String key, [T? defaultValue]) { ... }
   static Map<String, String> get vars => _variables;
+
   static String? get appName => _variables['APP_NAME'];
   static String? get appKey => _variables['APP_KEY'];
+  ...
 }
 ```
 
-In your `main.dart`, ensure the `Env.init()` method is called before using any environment variable.
+#### 3. Use the variables
 
 ```dart
 import 'package:flutter/material.dart';
 import 'common/environment/env.dart'; // Automatically generated import
 
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Env.init(); // Initialize environment variables
 
-  String? appName = Env.appName; // You can directly access generated static variables
-  String? appKey = Env.vars['APP_KEY']; // Or you can use the key in the Map<String,String>
-  String appUrl = Env.get('APP_URL', 'http://localhost'); // Or you can use the get function with default fallback
+  String? appName = Env.appName; // Generated static getters
+  String? appKey = Env.vars['APP_KEY']; // The Map<String, String> of all variables
+  String appUrl = Env.get('APP_URL', 'http://localhost'); // get with a fallback
 
-  // You can call also use "get" function with fallback value
+  // Typed values, with a fallback when the key is missing or invalid
   int dbPort = Env.get<int>('DB_PORT', 3306);
-  bool appDebug = Env.get<bool>('APP_DEBUG', true);
+  bool appDebug = Env.get<bool>('APP_DEBUG', true); // true/false, 1/0, yes/no, on/off
   double threshold = Env.get<double>('THRESHOLD', 3.1416);
+  List<String> hosts = Env.get<List<String>>('ALLOWED_HOSTS'); // Comma separated
+  String? optional = Env.get<String?>('OPTIONAL_KEY'); // null when missing
 
-  runApp(MyApp());
-}
-
-class MyApp extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: Env.appName ?? 'Flutter App',
-      home: Scaffold(
-        appBar: AppBar(
-          title: Text(Env.vars['APP_NAME'] ?? 'Flutter App'),
-        ),
-      ),
-    );
-  }
+  runApp(const MyApp());
 }
 ```
 
+To use another env file (e.g. per flavor), declare it as an asset and pass it to `init`:
+
+```dart
+await Env.init(fileName: '.env.production');
+```
+
+#### Without code generation
+
+`parseEnv` works on any platform, and `loadEnvFile` reads a file from disk on platforms with `dart:io` (CLI, server, desktop, mobile):
+
+```dart
+import 'package:tarsier_env/tarsier_env.dart';
+
+final fromString = parseEnv('APP_NAME="My App"\nAPP_DEBUG=true');
+final fromFile = await loadEnvFile('.env');
+```
+
 ## 🪪 Parsing output
-- ✅ Keeps `#` inside values if there’s no space before it
+- ✅ Keeps `#` inside values if there's no space before it
 - ✅ Removes inline comments only when a space exists before `#`
-- ✅ Supports variable referencing (`${VAR_NAME}`)
+- ✅ Supports variable referencing (`${VAR_NAME}`), even to variables defined later
+- ✅ Supports fallbacks (`${VAR_NAME:-default}`)
 - ✅ Handles concatenation (e.g., `"${APP_URL}${APP_PATH}"`)
-- ✅ Ignores undefined variables, replacing with "" Instead
-- ✅ Removes quotes & skips comments Properly 
+- ✅ Replaces undefined variables with `""` instead
+- ✅ Removes quotes & skips comments properly
+- ✅ Double quotes support escapes (`\n`, `\t`, `\"`) and multiline values
+- ✅ Single quotes are literal (no references resolved)
+- ✅ Supports an optional `export` prefix
 
 | Env Entry                                       |   Parse Output                     |
 |-------------------------------------------------|:-----------------------------------|
-| `APP_NAME="Flutter System"`                     |  `Flutter System`                  |
-| `APP_ENV=local`                                 |    `local`                         |
+| `APP_NAME="Flutter System"`                     | `Flutter System`                   |
+| `APP_ENV=local`                                 | `local`                            |
 | `APP_KEY="qwbNB#OzGbS95Q="`                     | `qwbNB#OzGbS95Q=`                  |
 | `APP_SCHEME=http`                               | `http`                             |
 | `APP_DOMAIN=localhost #This is domain name`     | `localhost`                        |
 | `APP_URL="${APP_SCHEME}://${APP_DOMAIN}"`       | `http://localhost`                 |
 | `APP_PATH=/api/v1`                              | `/api/v1`                          |
 | `APP_ENDPOINT="${APP_URL}${APP_PATH}"`          | `http://localhost/api/v1`          |
+| `APP_PORT=${PORT:-8080}`                        | `8080` (when `PORT` is not set)    |
+| `APP_SECRET='${NOT_RESOLVED}'`                  | `${NOT_RESOLVED}`                  |
+| `export APP_REGION=eu`                          | `eu`                               |
 
 
 
 ## 📸 Example Screenshots
 
 <p align="center">
-  <img height="260" src="https://raw.githubusercontent.com/marianz-bonfire/tarsier_env/master/assets/demo.png">
+  <img height="260" src="https://raw.githubusercontent.com/marianz-bonfire/tarsier_env/master/assets/demo.png" alt="Example app screenshot">
 </p>
 
 ### 🎖️ License

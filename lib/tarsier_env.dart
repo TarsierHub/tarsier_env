@@ -4,9 +4,16 @@
 /// outside the source code.
 ///
 /// Usage:
-/// - Import this library into your project.
-/// - Use the `loadEnvFile` function to parse `.env` files and retrieve environment variables.
-library tarsier_env;
+/// - Run `dart run tarsier_env new` to create a `.env` file.
+/// - Run `dart run tarsier_env generate` to generate a typed `Env` class.
+/// - Use [parseEnv] to parse `.env` content on any platform (including web).
+/// - Use [loadEnvFile] to load a `.env` file from disk (requires `dart:io`).
+library;
 
-// Exporting the core functionality
-export 'src/tarsier_env_base.dart';
+import 'src/loader_stub.dart' if (dart.library.io) 'src/loader_io.dart';
+import 'src/parser.dart';
+
+export 'src/loader_stub.dart' if (dart.library.io) 'src/loader_io.dart'
+    show loadEnvFile;
+export 'src/parser.dart'
+    show convertType, parseEnv, resolveReferences, resolvedDefaultValue;

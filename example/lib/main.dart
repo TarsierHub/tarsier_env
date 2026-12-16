@@ -5,17 +5,6 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Env.init();
 
-  String? appName = Env.appName; // You can use the generated static getter
-  String? appKey =
-      Env.vars['APP_KEY']; // Or you can use the key in the Map<String,String>
-  String appUrl = Env.get('APP_URL',
-      'http://localhost'); // Or you can use the get function with default fallback
-
-  // You can call also use "get" function with fallback value
-  int dbPort = Env.get<int>('DB_PORT', 3306);
-  bool appDebug = Env.get<bool>('APP_DEBUG', true);
-  double threshold = Env.get<double>('THRESHOLD', 3.1416);
-
   runApp(const MyApp());
 }
 
@@ -25,94 +14,91 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      // Use the generated static getter...
       title: Env.appName ?? 'Flutter App',
-      theme: ThemeData(
-        primarySwatch: Colors.blue,
-      ),
-      home: MyHomePage(
-        title: Env.vars['APP_NAME'] ?? 'Flutter App',
-      ),
+      theme: ThemeData(colorSchemeSeed: Colors.brown, useMaterial3: true),
+      // ...or read the value from the map.
+      home: MyHomePage(title: Env.vars['APP_NAME'] ?? 'Flutter App'),
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
+class MyHomePage extends StatelessWidget {
   const MyHomePage({super.key, required this.title});
 
   final String title;
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
-}
-
-class _MyHomePageState extends State<MyHomePage> {
-  @override
-  void initState() {
-    super.initState();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final envVars = Env.vars.entries.toList(); // Convert map to list
+    // Typed values with a fallback when the key is missing or invalid.
+    final typedValues = <String, Object>{
+      "Env.get<String>('APP_ENDPOINT')": Env.get<String>('APP_ENDPOINT'),
+      "Env.get<int>('DB_PORT', 5432)": Env.get<int>('DB_PORT', 5432),
+      "Env.get<bool>('APP_DEBUG')": Env.get<bool>('APP_DEBUG'),
+      "Env.get<double>('THRESHOLD')": Env.get<double>('THRESHOLD'),
+      "Env.get<List<String>>('ALLOWED_HOSTS')":
+          Env.get<List<String>>('ALLOWED_HOSTS'),
+      "Env.get<String>('MISSING', 'fallback')":
+          Env.get<String>('MISSING', 'fallback'),
+    };
+    final envVars = Env.vars.entries.toList();
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.title),
-      ),
-      body: Column(
+      appBar: AppBar(title: Text(title)),
+      body: ListView(
         children: [
           Container(
-            width: MediaQuery.sizeOf(context).width,
             color: Colors.amber,
-            padding: const EdgeInsets.all(12.0),
+            padding: const EdgeInsets.all(12),
             child: const Text(
               'This is a demo on how to get the value from .env file.',
               textAlign: TextAlign.center,
             ),
           ),
-// Centered Container with Text
-          Container(
-            width: MediaQuery.sizeOf(context).width,
-            padding: const EdgeInsets.all(16),
-            decoration: const BoxDecoration(
-              color: Colors.blueAccent,
+          const _SectionHeader('Typed values'),
+          for (final entry in typedValues.entries)
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.code),
+              title: Text(entry.key),
+              subtitle: Text('${entry.value}'),
             ),
-            child: const Text(
-              "Environment Variables",
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
+          const _SectionHeader('Environment variables'),
+          for (final entry in envVars)
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.settings),
+              title: Text(
+                entry.key,
+                style: const TextStyle(fontWeight: FontWeight.bold),
               ),
-              textAlign: TextAlign.center,
+              subtitle: Text(entry.value),
             ),
-          ),
-
-// ListView inside Expanded
-          Expanded(
-            child: ListView.builder(
-              itemCount: envVars.length,
-              itemBuilder: (context, index) {
-                final key = envVars[index].key;
-                final value = envVars[index].value;
-
-                return ListTile(
-                  title: Text(
-                    key,
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-//subtitle: Text(value),
-                  dense: true,
-                  trailing: Text(
-                    value,
-                    style: const TextStyle(fontSize: 14),
-                  ),
-                  leading: const Icon(Icons.settings),
-                );
-              },
-            ),
-          ),
         ],
+      ),
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      color: colors.primary,
+      padding: const EdgeInsets.all(16),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.bold,
+          color: colors.onPrimary,
+        ),
       ),
     );
   }

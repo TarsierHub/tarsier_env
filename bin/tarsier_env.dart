@@ -1,192 +1,148 @@
 import 'dart:io';
 
-import 'package:tarsier_env/src/tarsier_env_base.dart';
-import 'package:tarsier_logger/tarsier_logger.dart';
+import 'package:tarsier_env/src/generator.dart';
+import 'package:tarsier_env/src/loader_io.dart';
+
+const String _defaultEnvFile = '.env';
+const String _mainFilePath = 'lib/main.dart';
+const String _pubspecPath = 'pubspec.yaml';
+const String _gitignorePath = '.gitignore';
+
+/// Minimal console logger writing to stdout/stderr, colored when the
+/// terminal supports ANSI escapes.
+abstract final class Console {
+  static void info(String text) => stdout.writeln(text);
+  static void success(String text) => stdout.writeln(_color('✔ $text', 32));
+  static void warning(String text) => stdout.writeln(_color('⚠ $text', 33));
+  static void error(String text) => stderr.writeln(_color('✖ $text', 31));
+
+  static String _color(String text, int code) =>
+      stdout.supportsAnsiEscapes ? '\x1B[${code}m$text\x1B[0m' : text;
+}
 
 /// Entry point for the `tarsier_env` command-line tool.
 ///
-/// This tool provides commands to manage `.env` files and
-/// automatically integrate them into your Flutter project.
-///
 /// Usage:
 /// ```sh
-/// dart run tarsier_env <command>
+/// dart run tarsier_env <command> [arguments] [--env=<file>]
 /// ```
 ///
 /// Available commands:
-/// - `generate`: Generates `env.dart` from the `.env` file and updates `main.dart`.
-/// - `new`: Creates a default `.env` file and adds it to `.gitignore`.
-void main(List<String> args) async {
+/// - `new`: Creates a default `.env` file, adds it to `.gitignore` and
+///   declares it as an asset in `pubspec.yaml`.
+/// - `generate [path]`: Generates `env.dart` from the `.env` file and updates
+///   `main.dart`.
+Future<void> main(List<String> arguments) async {
+  final args = <String>[];
+  var envFile = _defaultEnvFile;
+
+  for (var i = 0; i < arguments.length; i++) {
+    final arg = arguments[i];
+    if (arg == '-h' || arg == '--help') {
+      _printUsage();
+      return;
+    } else if (arg.startsWith('--env=')) {
+      envFile = arg.substring('--env='.length);
+    } else if (arg == '--env' || arg == '-e') {
+      if (i + 1 >= arguments.length) {
+        return _fail('Missing value for $arg.');
+      }
+      envFile = arguments[++i];
+    } else if (arg.startsWith('-')) {
+      return _fail('Unknown option: $arg');
+    } else {
+      args.add(arg);
+    }
+  }
+  envFile = envFile.replaceAll(r'\', '/');
+  if (envFile.trim().isEmpty) return _fail('The --env value is empty.');
+
   if (args.isEmpty) {
     _printUsage();
     return;
   }
 
-  switch (args[0]) {
-    case 'generate':
-      String outputFilename =
-          await _generateEnvFileCommand(args.skip(1).toList());
-      await _updateMainDartWithEnv(outputFilename);
-      await _addToGitignore('.env');
-      break;
-    case 'new':
-      await _createNewEnvFile();
-      await _addToGitignore('.env');
-      _updatePubspec();
-      break;
-    default:
-      Console.error('Unknown command: ${args[0]}');
-      _printUsage();
+  try {
+    switch (args.first) {
+      case 'generate':
+        if (args.length > 2) return _fail('Too many arguments for generate.');
+        final importPath =
+            await _generateEnvFile(envFile, args.length > 1 ? args[1] : null);
+        await _updateMainDart(importPath);
+        await _updatePubspec(envFile);
+        await _addToGitignore(envFile);
+      case 'new':
+        if (args.length > 1) return _fail('Too many arguments for new.');
+        await _createNewEnvFile(envFile);
+        await _addToGitignore(envFile);
+        await _updatePubspec(envFile);
+      case 'help':
+        _printUsage();
+      default:
+        _fail('Unknown command: ${args.first}');
+        _printUsage();
+    }
+  } on FileSystemException catch (e) {
+    _fail('${e.message}${e.path != null ? ' (${e.path})' : ''}');
+  } catch (e) {
+    _fail('$e');
   }
+}
+
+void _fail(String message) {
+  Console.error(message);
+  exitCode = 1;
 }
 
 /// Prints the usage guide for the `tarsier_env` CLI tool.
 void _printUsage() {
-  Console.info('Usage: dart run tarsier_env:<command>');
+  Console.info('Usage: dart run tarsier_env <command> [path] [--env=<file>]');
   Console.info('');
   Console.info('Commands:');
-  Console.info('  generate    Generate env.dart from .env file.');
-  Console.info('  new         Create a default .env file.');
+  Console.info('  new                Create a default .env file.');
+  Console.info('  generate [path]    Generate env.dart from the .env file.');
+  Console.info('                     [path] is relative to lib/ '
+      '(default: lib/env.dart).');
+  Console.info('');
+  Console.info('Options:');
+  Console.info('  -e, --env=<file>   The env file to use (default: .env).');
+  Console.info('  -h, --help         Show this usage information.');
 }
 
-/// Generates `env.dart` from `.env` file.
+/// Generates `env.dart` from the [envFile].
 ///
-/// This command reads environment variables from a `.env` file and generates
-/// a Dart file that defines constants for each variable.
-///
-/// - [args]: Optional arguments specifying the output folder for `env.dart`.
-Future<String> _generateEnvFileCommand(List<String> args) async {
-  const inputFileName = '.env'; // Default .env file name
-  const defaultMainFilePath = 'lib/main.dart'; // Default location of main.dart
-  final defaultOutputFileName =
-      'env.dart'; // Default file name for generated env.dart
+/// Returns the path of the generated file relative to `lib/`, used to import
+/// it from `main.dart`.
+Future<String> _generateEnvFile(String envFile, String? outputArgument) async {
+  final relativePath = normalizeOutputPath(outputArgument);
+  final outputFile = File('lib/$relativePath');
 
-  // Determine output folder
-  String outputFolderPath;
-  if (args.isEmpty) {
-    // If no argument is provided, use the location of main.dart
-    final mainFile = File(defaultMainFilePath);
-    if (!await mainFile.exists()) {
-      throw Exception('main.dart not found at $defaultMainFilePath. '
-          'Please provide a path as an argument.');
-    }
-    outputFolderPath = File(defaultMainFilePath).parent.path;
-  } else {
-    // Use the custom folder provided as an argument
-    outputFolderPath = 'lib/${args[0]}';
-  }
-  /*
-  final cleanedOutputFolderPath = outputFolderPath.endsWith('/')
-      ? outputFolderPath.substring(0, outputFolderPath.length - 1)
-      : outputFolderPath;
+  final envVars = await loadEnvFile(envFile);
+  await outputFile.parent.create(recursive: true);
+  await outputFile
+      .writeAsString(generateEnvDartSource(envVars, assetPath: envFile));
 
-   */
-
-  final cleanedOutputFolderPath =
-      outputFolderPath.replaceAll(RegExp(r'\/+$'), '');
-
-  final outputFileName = '$cleanedOutputFolderPath/$defaultOutputFileName';
-
-  // Ensure the output directory exists
-  await _ensureDirectoryExists(outputFolderPath);
-
-  // Load and parse the .env file
-  final envVars = await loadEnvFile(inputFileName);
-
-  // Generate the Dart file
-  await _generateEnvFile(outputFileName, envVars);
-
-  Console.success('Successfully generated $outputFileName from $inputFileName');
-  return outputFileName.replaceAll("lib/", "");
+  Console.success(
+      'Generated lib/$relativePath with ${envVars.length} variables '
+      'from $envFile');
+  return relativePath;
 }
 
-/// Generates a Dart file with getters for environment variables.
-///
-/// The generated file contains a static `Map<String, String>` with the parsed
-/// variables, and a getter for each variable that retrieves its value from the map.
-///
-/// - [outputFileName]: The path where the Dart file will be created.
-/// - [envVars]: A `Map<String, String>` containing the parsed environment variables.
-Future<void> _generateEnvFile(
-    String outputFileName, Map<String, String> envVars,
-    {bool addValueOnMapVariables = false}) async {
-  final buffer = StringBuffer();
-
-  // Generate the Dart file content
-  buffer.writeln('// AUTO-GENERATED FILE. DO NOT EDIT.');
-  buffer.writeln('// Generated by tarsier_env script.');
-  buffer.writeln('import \'package:flutter/services.dart\' show rootBundle;');
-
-  buffer.writeln('import \'package:tarsier_env/tarsier_env.dart\';\n');
-  buffer.writeln('/// A class to access environment variables.');
-  buffer.writeln('///');
-  buffer.writeln(
-      '/// Environment variables are stored in a static map and can be accessed using getters.');
-
-  buffer.writeln('class Env {');
-  buffer.writeln('  static Map<String, String> _variables = {};\n');
-
-  // Add environment variables to the map
-  if (addValueOnMapVariables) {
-    envVars.forEach((key, value) {
-      buffer.writeln('    \'$key\': \'$value\',');
-    });
-    buffer.writeln('  };\n');
-  }
-
-  buffer.writeln('  // This function must be called in the main function to');
-  buffer.writeln('  // initialize first all environment variables');
-  buffer.writeln('  static init() async {');
-  //buffer.writeln('    //_variables = await loadEnvFile(\'.env\');');
-  buffer.writeln("    final content = await rootBundle.loadString('.env');");
-  buffer.writeln("    _variables = parseEnv(content);");
-  buffer.writeln('  }\n');
-
-  buffer.writeln('  static T get<T>(String key, [T? defaultValue]) {');
-  buffer.writeln('    final value = _variables[key];');
-  buffer.writeln(
-      '    if (value == null) return resolvedDefaultValue<T>(defaultValue);');
-  buffer.writeln(
-      '    return convertType<T>(value) ?? resolvedDefaultValue<T>(defaultValue);');
-  buffer.writeln('  }');
-  buffer.writeln('  static Map<String, String> get vars => _variables;');
-  // Generate getters
-  envVars.forEach((key, _) {
-    final getterName = _toCamelCase(key);
-    buffer.writeln('  static String? get $getterName => _variables[\'$key\'];');
-  });
-
-  buffer.writeln('}\n');
-
-  // Write to the output file
-  final file = File(outputFileName);
+/// Creates the [envFile] with boilerplate content, unless it already exists.
+Future<void> _createNewEnvFile(String envFile) async {
+  final file = File(envFile);
   if (await file.exists()) {
-    await file.delete(); // Delete the existing file
-  }
-  await file.writeAsString(buffer.toString());
-}
-
-/// Creates a default `.env` file with boilerplate content.
-///
-/// If a `.env` file already exists, no changes are made.
-Future<void> _createNewEnvFile() async {
-  const envFileName = '.env';
-
-  // Check if the `.env` file already exists
-  final envFile = File(envFileName);
-  if (await envFile.exists()) {
-    Console.error('The .env file already exists.');
+    Console.warning('$envFile already exists, it was not modified.');
     return;
   }
 
-  // Get the project folder name for `APP_NAME`
+  // Use the project folder name for `APP_NAME`.
   final projectFolderName = Directory.current.uri.pathSegments.lastWhere(
       (segment) => segment.isNotEmpty,
       orElse: () => 'unknown_project');
 
-  // Default content for the `.env` file
-  const defaultEnvContent = '''
-# AUTO-GENERATED FILE. 
+  const defaultEnvContent = r'''
+# AUTO-GENERATED FILE.
 # YOU CAN EDIT/ADD MORE KEYS AND ITS VALUE.
 # Generated by tarsier_env script.
 
@@ -196,7 +152,7 @@ APP_KEY=null
 APP_DEBUG=true
 APP_SCHEME=http
 APP_DOMAIN=localhost
-APP_URL="\${APP_SCHEME}://\${APP_DOMAIN}"
+APP_URL="${APP_SCHEME}://${APP_DOMAIN}"
 
 # REDIS configuration
 REDIS_HOST=127.0.0.1
@@ -207,7 +163,7 @@ REDIS_PORT=6379
 MAIL_DRIVER=smtp
 MAIL_HOST=smtp.gmail.com
 MAIL_PORT=587
-MAIL_USERNAME=tarsier.dev@gmail.com
+MAIL_USERNAME=
 MAIL_PASSWORD=null
 MAIL_ENCRYPTION=tls
 
@@ -223,216 +179,75 @@ PUSHER_APP_KEY=
 PUSHER_APP_SECRET=
 PUSHER_APP_CLUSTER=eu
 ''';
-  final content =
-      defaultEnvContent.replaceFirst('<app name>', projectFolderName);
 
-  // Write the default content to the `.env` file
-  await envFile.writeAsString(content);
-  Console.success('Created .env file with default content.');
+  final parent = file.parent;
+  if (!await parent.exists()) await parent.create(recursive: true);
+  await file.writeAsString(
+      defaultEnvContent.replaceFirst('<app name>', projectFolderName));
+  Console.success('Created $envFile with default content.');
 }
 
-/// Adds the given file name to `.gitignore` if not already present.
-///
-/// - [fileName]: The file name to add, typically `.env`.
+/// Adds [fileName] to `.gitignore` if it isn't ignored yet.
 Future<void> _addToGitignore(String fileName) async {
-  const gitignorePath = '.gitignore';
-
-  final gitignoreFile = File(gitignorePath);
-  if (!await gitignoreFile.exists()) {
-    Console.error('$gitignorePath not found. Creating a new one.');
-    await gitignoreFile.writeAsString('$fileName\n');
-    Console.success('Added $fileName to $gitignoreFile.');
+  final gitignore = File(_gitignorePath);
+  if (!await gitignore.exists()) {
+    await gitignore.writeAsString('$fileName\n');
+    Console.success('Created $_gitignorePath and added $fileName.');
     return;
   }
 
-  final lines = await gitignoreFile.readAsLines();
-  if (!lines.contains(fileName)) {
-    await gitignoreFile.writeAsString('$fileName\n', mode: FileMode.append);
-    Console.success('Added $fileName to $gitignoreFile.');
-  } else {
-    Console.warning('$fileName is already in $gitignoreFile.');
+  final content = await gitignore.readAsString();
+  final entries = content.split(RegExp(r'\r?\n')).map((line) => line.trim());
+  final candidates = {fileName, '/$fileName', '.env*', '/.env*', '*.env'};
+  if (entries.any(candidates.contains)) {
+    Console.info('$fileName is already ignored in $_gitignorePath.');
+    return;
   }
+
+  final separator = content.isEmpty || content.endsWith('\n') ? '' : '\n';
+  await gitignore.writeAsString('$separator$fileName\n', mode: FileMode.append);
+  Console.success('Added $fileName to $_gitignorePath.');
 }
 
-/// Inserts `Env.init()` and imports the dynamically generated `env.dart` into `main.dart`.
-///
-/// This method ensures that:
-/// 1. The `env.dart` file is imported with the correct path.
-/// 2. The `Env.init()` method is called inside the existing main() function.
-///
-/// - If no arguments are provided during the generation, the import will be `import 'env.dart';`
-/// - If the generation uses a path like `common/environment`, the import will be `import 'common/environment/env.dart';`
-Future<void> _updateMainDartWithEnv(String generatedEnvPath) async {
-  final formattedEnvPath = generatedEnvPath.endsWith('/')
-      ? generatedEnvPath.substring(0, generatedEnvPath.length - 1)
-      : generatedEnvPath;
-
-  final importPath = formattedEnvPath.endsWith('env.dart')
-      ? formattedEnvPath
-      : '$formattedEnvPath/env.dart';
-
-  const envInitCall = 'await Env.init();';
-  const widgetsInitCall = 'WidgetsFlutterBinding.ensureInitialized();';
-
-  final mainFilePath = 'lib/main.dart';
-  final mainFile = File(mainFilePath);
-
+/// Imports the generated file and calls `Env.init()` in `lib/main.dart`.
+Future<void> _updateMainDart(String importPath) async {
+  final mainFile = File(_mainFilePath);
   if (!await mainFile.exists()) {
-    Console.error('$mainFilePath not found. Skipping Env.init() insertion.');
+    Console.warning('$_mainFilePath not found. Import $importPath and call '
+        '`await Env.init();` in your main function.');
     return;
   }
 
-  final lines = await mainFile.readAsLines();
-  bool hasImport = false;
-  bool hasEnvInit = false;
-  bool hasWidgetsInit = false;
-  bool hasMainFunction = false;
-  final buffer = StringBuffer();
-  bool importInserted = false;
-  bool insideMain = false;
-
-  for (var i = 0; i < lines.length; i++) {
-    var line = lines[i];
-    var trimmedLine = lines[i].trim();
-
-    // Detect existing import
-    if (trimmedLine == "import '$importPath';") {
-      hasImport = true;
-    }
-
-    // Detect existing Env.init()
-    if (trimmedLine == envInitCall) {
-      hasEnvInit = true;
-      continue; // Skip duplicate line
-    }
-
-    // Detect existing WidgetsFlutterBinding.ensureInitialized()
-    if (trimmedLine == widgetsInitCall) {
-      hasWidgetsInit = true;
-      continue; // Skip duplicate line
-    }
-
-    // Detect the main function
-    if (trimmedLine.startsWith('void main(') ||
-        trimmedLine.startsWith('Future<void> main(')) {
-      hasMainFunction = true;
-      insideMain = true;
-    }
-
-    // Add import if missing (before first import statement)
-    if (!hasImport && line.startsWith('import ') && !importInserted) {
-      buffer.writeln("import '$importPath';");
-      importInserted = true;
-    }
-
-    // Write the original line with its original indentation
-    buffer.writeln(line);
-
-    // Ensure `WidgetsFlutterBinding.ensureInitialized();` and `await Env.init();` are added in correct order
-    if (insideMain && line.contains('{')) {
-      if (!hasWidgetsInit) {
-        buffer.writeln('  $widgetsInitCall'); // Keep the correct indentation
-        hasWidgetsInit = true;
-      }
-      if (!hasEnvInit) {
-        buffer.writeln('  $envInitCall'); // Keep the correct indentation
-        hasEnvInit = true;
-      }
-    }
-  }
-
-  // Ensure import is added at the top if it wasn't inserted before
-  if (!importInserted && !hasImport) {
-    buffer.writeln("import '$importPath';");
-  }
-
-  // Check if `main()` was found; if not, log a warning
-  if (!hasMainFunction) {
-    Console.warning(
-        'Warning: main function not found in $mainFilePath. Skipping Env.init() insertion.');
+  final content = await mainFile.readAsString();
+  final updated = updateMainDartSource(content, importPath);
+  if (updated == null) {
+    Console.warning('main function not found in $_mainFilePath. Call '
+        '`await Env.init();` before using any variable.');
+  } else if (updated == content) {
+    Console.info('$_mainFilePath is already up to date.');
   } else {
-    // Write updated content to `main.dart`
-    await mainFile.writeAsString(buffer.toString());
-    Console.success(
-        'Updated main.dart with WidgetsFlutterBinding.ensureInitialized(), Env.init(), and import for $importPath');
+    await mainFile.writeAsString(updated);
+    Console.success('Updated $_mainFilePath with the $importPath import and '
+        'Env.init() call.');
   }
 }
 
-void _updatePubspec() {
-  const assetPath = '.env';
-  final file = File('pubspec.yaml');
-
-  if (!file.existsSync()) {
-    Console.error('Error: pubspec.yaml not found.');
+/// Declares [assetPath] as an asset in `pubspec.yaml`.
+Future<void> _updatePubspec(String assetPath) async {
+  final file = File(_pubspecPath);
+  if (!await file.exists()) {
+    Console.warning('$_pubspecPath not found. Add $assetPath to your '
+        'flutter assets.');
     return;
   }
 
-  List<String> lines = file.readAsLinesSync();
-  bool flutterSectionFound = false;
-  bool assetsSectionFound = false;
-  bool envExists = false;
-  int flutterIndex = -1;
-  int assetsIndex = -1;
-
-  for (int i = 0; i < lines.length; i++) {
-    final line = lines[i].trim();
-
-    if (line.startsWith('flutter:')) {
-      flutterSectionFound = true;
-      flutterIndex = i;
-    }
-
-    if (flutterSectionFound && line.startsWith('assets:')) {
-      assetsSectionFound = true;
-      assetsIndex = i;
-    }
-
-    if (line.contains(assetPath)) {
-      envExists = true;
-      break;
-    }
-  }
-
-  if (envExists) {
-    Console.warning('✔ assets/.env already exists in pubspec.yaml');
+  final content = await file.readAsString();
+  final updated = updatePubspecSource(content, assetPath);
+  if (updated == content) {
+    Console.info('$assetPath is already declared in $_pubspecPath assets.');
     return;
   }
-
-  if (assetsSectionFound) {
-    // Add under existing assets:
-    lines.insert(assetsIndex + 1, '    - $assetPath');
-  } else if (flutterSectionFound) {
-    // Insert new assets: section under flutter:
-    lines.insert(flutterIndex + 1, '  assets:\n    - $assetPath');
-  } else {
-    // If flutter: is missing, add everything at the end
-    lines.add('\nflutter:\n  assets:\n    - $assetPath');
-  }
-
-  // Write back the modified file
-  file.writeAsStringSync(lines.join('\n'));
-
-  Console.success(
-      '✔ Added assets/.env to pubspec.yaml. Run `flutter pub get` to apply changes.');
-}
-
-/// Ensures that the specified directory exists.
-///
-/// Creates the directory recursively if it does not already exist.
-///
-/// - [folderPath]: The path of the directory to check or create.
-Future<void> _ensureDirectoryExists(String folderPath) async {
-  final directory = Directory(folderPath);
-  if (!await directory.exists()) {
-    await directory.create(recursive: true);
-  }
-}
-
-/// Converts a string to camelCase for Dart property names.
-///
-/// - [key]: The key to convert.
-/// Returns a camelCase version of the key.
-String _toCamelCase(String key) {
-  return key.toLowerCase().replaceAllMapped(RegExp(r'(_[a-z])'),
-      (match) => match.group(0)!.substring(1).toUpperCase());
+  await file.writeAsString(updated);
+  Console.success('Added $assetPath to $_pubspecPath assets. '
+      'Run `flutter pub get` to apply changes.');
 }

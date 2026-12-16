@@ -1,0 +1,30 @@
+name: Dart CI
+
+on:
+  push:
+    branches: [ "master" ]
+  pull_request:
+    branches: [ "master" ]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+
+      - name: Install dependencies
+        run: dart pub get
+
+      - name: Verify formatting
+        run: dart format --output=none --set-exit-if-changed lib bin test
+
+      - name: Analyze project source
+        run: dart analyze --fatal-infos lib bin test
+
+      - name: Run tests (VM)
+        run: dart test
+
+      - name: Run tests (Chrome)
+        run: dart test -p chrome test/platform_test.dart
